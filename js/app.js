@@ -1,4 +1,8 @@
 // CineScholar - Multi-Page Application Engine
+const __SYNC_MODULE_URL = new URL(
+    "./firebase-sync.js?v=16",
+    (document.currentScript && document.currentScript.src) || (window.location.origin + "/js/app.js")
+).href;
 
 document.addEventListener("DOMContentLoaded", () => {
     // --- Page Target Identification ---
@@ -74,16 +78,22 @@ document.addEventListener("DOMContentLoaded", () => {
     };
 
     // --- Helper: Save States ---
-    function saveWatchedState() {
+    function saveWatchedState(changedFilmId = null, isNowWatched = null) {
         localStorage.setItem("cine_watched_films", JSON.stringify(state.watchedFilms));
         localStorage.setItem("cine_watched_sources", JSON.stringify(state.watchedSources));
         localStorage.setItem("cine_watched_dates", JSON.stringify(state.watchedDates));
         updateHeaderStats();
+        if (changedFilmId !== null && typeof isNowWatched === "boolean" && window.__CineSync) {
+            window.__CineSync.onLocalWatchChange(changedFilmId, isNowWatched);
+        }
     }
 
-    function saveNotesState() {
+    function saveNotesState(changedNoteKey = null) {
         localStorage.setItem("cine_film_notes", JSON.stringify(state.filmNotes));
         updateHeaderStats();
+        if (changedNoteKey && window.__CineSync) {
+            window.__CineSync.onLocalNoteChange(changedNoteKey, state.filmNotes[changedNoteKey] || "");
+        }
     }
 
     // Global function for quick-tick
@@ -122,7 +132,7 @@ document.addEventListener("DOMContentLoaded", () => {
             btn.title = "Watched";
         }
         
-        saveWatchedState();
+        saveWatchedState(filmId, index === -1);
         
         // If we are currently showing lists, update stats/badges without heavy reload
         if (state.activePage === "explorer" && typeof renderListOnly === 'function') {
@@ -1210,7 +1220,7 @@ document.addEventListener("DOMContentLoaded", () => {
             } else {
                 state.watchedFilms.push(film.id);
             }
-            saveWatchedState();
+            saveWatchedState(film.id, index === -1);
             renderPathDetails();
         });
 
@@ -1241,7 +1251,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
             setTimeout(() => {
                 state.filmNotes[film.id] = notesArea.value;
-                saveNotesState();
+                saveNotesState(film.id);
                 
                 statusText.textContent = "Saved";
                 savedCheck.style.display = "inline";
@@ -1614,7 +1624,8 @@ document.addEventListener("DOMContentLoaded", () => {
                         if (index > -1) {
                             state.watchedFilms.splice(index, 1);
                             delete state.watchedDates[movie.mId];
-                            saveWatchedState();
+                            delete state.watchedSources[movie.mId];
+                            saveWatchedState(movie.mId, false);
                             card.style.opacity = '0';
                             card.style.transform = 'scale(0.9)';
                             setTimeout(() => {
@@ -2221,6 +2232,37 @@ document.addEventListener("DOMContentLoaded", () => {
         init3DTiltCards();
     }
 
+    // --- Two-Way Firebase Sync Bridge ---
+    window.__CineAppBridge = {
+        getState: () => state,
+        applySyncedStorage: () => {
+            state.watchedFilms = JSON.parse(localStorage.getItem("cine_watched_films")) || [];
+            state.watchedSources = JSON.parse(localStorage.getItem("cine_watched_sources")) || {};
+            state.watchedDates = JSON.parse(localStorage.getItem("cine_watched_dates")) || {};
+            state.filmNotes = JSON.parse(localStorage.getItem("cine_film_notes")) || {};
+
+            if (state.activePage === "watch-log") {
+                initJournalModule();
+            } else if (["director", "writer", "editor", "cinematographer", "sound"].includes(state.activePage)) {
+                renderPathDetails();
+            } else {
+                document.querySelectorAll(".quick-tick-btn[data-film-id]").forEach((btn) => {
+                    const fId = btn.dataset.filmId;
+                    const watched = state.watchedFilms.includes(fId);
+                    btn.classList.toggle("watched", watched);
+                    btn.title = watched ? "Watched" : "Mark as Watched";
+                    btn.innerHTML = watched
+                        ? '<i class="ri-checkbox-circle-fill" style="font-size: 1.1rem; font-weight: bold;"></i><span style="font-size: 0.85rem; font-weight: 700; text-transform: uppercase; letter-spacing: 2px;">Watched</span>'
+                        : '<i class="ri-add-box-line" style="font-size: 1.1rem; font-weight: bold;"></i><span style="font-size: 0.85rem; font-weight: 700; text-transform: uppercase; letter-spacing: 2px;">Mark Watched</span>';
+                });
+            }
+        }
+    };
+
     init();
+
+    import(__SYNC_MODULE_URL).catch((err) => {
+        console.warn("[CineSync] Could not load Firebase sync module:", err);
+    });
 });
 
